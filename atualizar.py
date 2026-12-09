@@ -23,6 +23,7 @@ ARQUIVOS = {
     "indice": "indice.json",
 }
 SAIDA = pathlib.Path(__file__).resolve().parent / "dados" / "dados.js"
+SAIDA_FORN = pathlib.Path(__file__).resolve().parent / "dados" / "fornecedores.js"
 
 
 def carregar(nome, pasta=None):
@@ -33,22 +34,46 @@ def carregar(nome, pasta=None):
         return json.loads(r.read().decode("utf-8"))
 
 
+def carregar_cnpj(pasta=None):
+    """Índice de fornecedores (dados/cnpj/XX.json, XX = 2 primeiros dígitos do CNPJ), juntado num dicionário."""
+    juntos = {}
+    if pasta:
+        for arq in sorted((pasta / "cnpj").glob("*.json")):
+            juntos.update(json.loads(arq.read_text(encoding="utf-8")))
+        return juntos
+    for i in range(100):
+        try:
+            juntos.update(carregar(f"cnpj/{i:02d}.json"))
+        except Exception:  # noqa: BLE001 - faixa sem arquivo (não existe CNPJ com esse início)
+            continue
+    return juntos
+
+
+def gravar_js(caminho, nome_global, obj, cabecalho):
+    caminho.parent.mkdir(exist_ok=True)
+    caminho.write_text(
+        f"/* {cabecalho} Não editar à mão. */\n"
+        f"window.{nome_global} = " + json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + ";\n",
+        encoding="utf-8",
+    )
+    print(f"Gravado: {caminho} ({caminho.stat().st_size / 1024:.0f} KB)")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--pasta", type=pathlib.Path, help="pasta local com os JSON do hub")
     a = p.parse_args()
 
-    dados = {chave: carregar(arq, a.pasta) for chave, arq in ARQUIVOS.items()}
-    dados["gerado_em"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    dados["origem"] = str(a.pasta) if a.pasta else BASE
+    origem = str(a.pasta) if a.pasta else BASE
+    agora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    SAIDA.parent.mkdir(exist_ok=True)
-    SAIDA.write_text(
-        "/* Gerado por atualizar.py. Não editar à mão. */\n"
-        "window.DADOS = " + json.dumps(dados, ensure_ascii=False, separators=(",", ":")) + ";\n",
-        encoding="utf-8",
-    )
-    print(f"Gravado: {SAIDA} ({SAIDA.stat().st_size / 1024:.0f} KB)")
+    dados = {chave: carregar(arq, a.pasta) for chave, arq in ARQUIVOS.items()}
+    dados["gerado_em"] = agora
+    dados["origem"] = origem
+    gravar_js(SAIDA, "DADOS", dados, "Gerado por atualizar.py.")
+
+    forn = {"gerado_em": agora, "origem": origem, "empresas": carregar_cnpj(a.pasta)}
+    gravar_js(SAIDA_FORN, "FORNECEDORES", forn, "Gerado por atualizar.py (fornecedores).")
 
 
 if __name__ == "__main__":
